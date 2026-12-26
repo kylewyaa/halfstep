@@ -1,0 +1,70 @@
+name: Build plugin
+
+on: [push, workflow_dispatch]
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Works however the files were uploaded: in folders, loose, or still zipped
+  COLLECT: |
+    set -e
+    find . -name '*.zip' -not -path './.git/*' -exec unzip -oq {} -d unzipped \;
+    mkdir -p plugin/Source plugin/Assets
+    take() { find . -name "$1" -not -path './plugin/*' -not -path './.git/*' | head -1 | while read -r f; do cp "$f" "$2"; done; [ -f "$2/$1" ] || { echo "::error::$1 is missing from the repository"; exit 1; }; }
+    take CMakeLists.txt plugin
+    for f in Analyser.cpp Analyser.h Listener.cpp Listener.h Look.h PluginEditor.cpp PluginEditor.h PluginProcessor.cpp PluginProcessor.h; do take $f plugin/Source; done
+    for f in SchibstedGrotesk-Regular.ttf SchibstedGrotesk-SemiBold.ttf; do take $f plugin/Assets; done
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect files
+        run: eval "$COLLECT"
+      - name: Build
+        run: |
+          cmake -S plugin -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build --config Release --target Halfstep_VST3 Halfstep_AU
+      - name: Package
+        run: |
+          mkdir out
+          cp -R build/Halfstep_artefacts/Release/VST3/Halfstep.vst3 build/Halfstep_artefacts/Release/AU/Halfstep.component out/
+          codesign --force --deep --sign - out/Halfstep.vst3
+          codesign --force --deep --sign - out/Halfstep.component
+          ditto -c -k out Halfstep-Mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Halfstep-Mac
+          path: Halfstep-Mac.zip
+      - name: Validate
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --validate out/Halfstep.vst3
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R out/Halfstep.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Hlf1 Hfst
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect files
+        run: eval "$COLLECT"
+      - name: Build
+        run: |
+          cmake -S plugin -B build -A x64
+          cmake --build build --config Release --target Halfstep_VST3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Halfstep-Windows
+          path: build/Halfstep_artefacts/Release/VST3
+      - name: Validate
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          ./pluginval.exe --strictness-level 8 --validate-in-process --validate build/Halfstep_artefacts/Release/VST3/Halfstep.vst3
