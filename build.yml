@@ -1,0 +1,55 @@
+name: Build plugin
+
+on: [push, workflow_dispatch]
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build --config Release --target Halfstep_VST3 Halfstep_AU
+      - name: Sign for local use
+        run: |
+          cd build/Halfstep_artefacts/Release
+          codesign --force --deep --sign - VST3/Halfstep.vst3
+          codesign --force --deep --sign - AU/Halfstep.component
+      - name: Package
+        run: |
+          mkdir out
+          cp -R build/Halfstep_artefacts/Release/VST3/Halfstep.vst3 build/Halfstep_artefacts/Release/AU/Halfstep.component out/
+          ditto -c -k out Halfstep-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halfstep-Mac
+          path: Halfstep-Mac.zip
+      - name: Validate
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --validate out/Halfstep.vst3
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R out/Halfstep.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Hlf1 Hfst
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release --target Halfstep_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halfstep-Windows
+          path: build/Halfstep_artefacts/Release/VST3
+      - name: Validate
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          ./pluginval.exe --strictness-level 8 --validate-in-process --validate build/Halfstep_artefacts/Release/VST3/Halfstep.vst3
